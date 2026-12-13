@@ -53,6 +53,9 @@
     .heading p{margin:12px auto 0;display:inline-block;background:#ffffffd9;border-radius:999px;padding:7px 18px;font-size:clamp(14px,1.8vw,18px);line-height:1.4;color:#1d5a2c;font-weight:700}
     .restart{position:absolute;right:0;top:8px;min-height:46px;border:3px solid #2f7d2a;border-radius:16px;background:linear-gradient(#e9ffd8,#bff09f);color:#21581f;padding:8px 16px;cursor:pointer;font-size:16px;font-weight:800;box-shadow:0 4px 0 #2f7d2a}
     .restart:active{transform:translateY(3px);box-shadow:0 1px 0 #2f7d2a}
+    .sound-toggle{position:absolute;left:0;top:8px;min-height:46px;border:3px solid #2f7d2a;border-radius:16px;background:linear-gradient(#fffbe0,#ffe9a3);color:#5a4210;padding:8px 14px;cursor:pointer;font-size:15px;font-weight:800;box-shadow:0 4px 0 #2f7d2a}
+    .sound-toggle[aria-pressed="false"]{background:#eeeeee;color:#555}
+    .sound-toggle:active{transform:translateY(3px);box-shadow:0 1px 0 #2f7d2a}
 
     .pond{position:relative;width:100%;flex:1 1 auto;min-height:300px;aspect-ratio:16/7.4;max-height:52vh;margin:8px auto 0}
     .arrow{position:absolute;left:var(--x);top:var(--y);width:11%;transform:translate(-50%,-50%) rotate(var(--a));pointer-events:none;filter:drop-shadow(0 3px 0 #b7651a55)}
@@ -102,7 +105,7 @@
       .game{padding:10px 10px 12px}
       .heading{padding:2px 0 4px}
       .sign{padding:8px 20px 10px}
-      .restart{position:static;margin:10px 0 0}
+      .restart,.sound-toggle{position:static;margin:10px 4px 0}
       .pond{aspect-ratio:1/1;max-height:none;flex:0 0 auto}
       .slot{width:37%;min-width:0}
       .s1{--x:21%!important}.s3{--x:79%!important}.s2{--y:19%!important}.s4{--y:81%!important}
@@ -175,6 +178,7 @@
     <h1 class="sign">Vòng đời của ếch</h1><br>
     <p>Kéo một hình ở bên dưới và thả lên lá sen có số đúng (1 → 4).</p>
     <button type="button" class="restart">↻ Chơi lại</button>
+    <button type="button" class="sound-toggle" aria-pressed="true">♪ Âm thanh: Bật</button>
   </header>
 
   <section class="pond" aria-label="Vòng đời theo chiều kim đồng hồ: lá số 1 bên trái, số 2 ở trên, số 3 bên phải và số 4 ở dưới">
@@ -215,6 +219,25 @@
   const feedback = root.querySelector('.feedback');
   const banner = root.querySelector('.complete-banner');
   const reduceMotion = typeof window.matchMedia==='function'&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const sound = (() => {
+    let ctx = null, on = true;
+    try { on = localStorage.getItem('frogSound') !== 'off'; } catch (_) {}
+    function ac(){ if(!ctx){ const C=window.AudioContext||window.webkitAudioContext; if(!C) return null; ctx=new C(); } if(ctx.state==='suspended') ctx.resume(); return ctx; }
+    function tone(c,t,freq,dur,type,vol,slideTo){ const o=c.createOscillator(),g=c.createGain(); o.type=type; o.frequency.setValueAtTime(freq,t); if(slideTo) o.frequency.exponentialRampToValueAtTime(slideTo,t+dur); g.gain.setValueAtTime(0.0001,t); g.gain.exponentialRampToValueAtTime(vol,t+0.015); g.gain.exponentialRampToValueAtTime(0.0001,t+dur); o.connect(g); g.connect(c.destination); o.start(t); o.stop(t+dur+0.05); }
+    const voices = {
+      correct(c,t){ [[784,0],[1047,0.09],[1319,0.18]].forEach(([f,d])=>{ tone(c,t+d,f,0.28,'triangle',0.32); tone(c,t+d,f*2,0.18,'sine',0.06); }); },
+      wrong(c,t){ tone(c,t,330,0.32,'square',0.12,150); tone(c,t+0.05,220,0.3,'triangle',0.2,110); },
+      win(c,t){ [523,659,784,1047,784,1047,1319].forEach((f,i)=>{ tone(c,t+i*0.13,f,i===6?0.6:0.22,'triangle',0.3); tone(c,t+i*0.13,f/2,0.2,'sine',0.08); }); }
+    };
+    function play(name){ if(!on) return; const c=ac(); if(!c) return; try { voices[name](c,c.currentTime+0.02); } catch (_) {} }
+    return { play, unlock(){ if(on) ac(); }, get on(){ return on; }, set on(v){ on=v; try { localStorage.setItem('frogSound', v?'on':'off'); } catch (_) {} }, voices };
+  })();
+  window.__frogSound = sound;
+  const soundBtn = root.querySelector('.sound-toggle');
+  function showSound(){ soundBtn.setAttribute('aria-pressed', String(sound.on)); soundBtn.textContent = sound.on ? '♪ Âm thanh: Bật' : '♪ Âm thanh: Tắt'; }
+  soundBtn.addEventListener('click', () => { sound.on = !sound.on; showSound(); if (sound.on) sound.play('correct'); });
+  showSound();
+  document.addEventListener('pointerdown', () => sound.unlock(), {capture: true});
   const state = {placed: new Set(), selected: null, drag: null, ghost: null, busy: false, version: 0, suppressClick: false};
   const tokenFor = id => waiting.querySelector(`[data-stage="${id}"]`);
   const stageFor = id => stages.find(stage => stage.id === id);
@@ -235,10 +258,10 @@
       await moveGhost(slots[index],true);if(version!==state.version)return;
       state.placed.add(id);const stage=stageFor(id);slots[index].innerHTML='';const image=document.createElement('img');image.src=stage.src;image.alt=stage.name;slots[index].appendChild(image);const check=document.createElement('span');check.className='check';check.textContent='✓';check.setAttribute('aria-hidden','true');slots[index].appendChild(check);slots[index].classList.add('placed');slots[index].disabled=true;slots[index].setAttribute('aria-label',`Lá số ${index+1}: ${stage.name}, đã đặt đúng`);token.classList.add('done');token.disabled=true;token.classList.remove('selected');state.selected=null;
       slots.forEach((slot,i)=>slot.classList.toggle('next',i===state.placed.size));count.textContent=`${state.placed.size} / 4`;
-      if(state.placed.size===4){root.classList.add('complete');tell('Rất giỏi! Trứng → Nòng nọc → Ếch con → Ếch trưởng thành.','win');celebrate();root.querySelector('.restart').focus();}
-      else tell(`Chính xác! Tiếp tục kéo hình lên lá số ${state.placed.size+1}.`);
+      if(state.placed.size===4){sound.play('win');root.classList.add('complete');tell('Rất giỏi! Trứng → Nòng nọc → Ếch con → Ếch trưởng thành.','win');celebrate();root.querySelector('.restart').focus();}
+      else {sound.play('correct');tell(`Chính xác! Tiếp tục kéo hình lên lá số ${state.placed.size+1}.`);}
     }else{
-      if(index>=0)slots[index].classList.add('reject');
+      if(index>=0){slots[index].classList.add('reject');sound.play('wrong');}
       tell(index<0?'Hình đã trở về chỗ cũ. Hãy thả hình lên một lá sen nhé.':`Chưa đúng! Hãy tìm giai đoạn tiếp theo cho lá số ${state.placed.size+1}.`,'wrong');
       await moveGhost(token,false);if(version!==state.version)return;
       slots.forEach(slot=>slot.classList.remove('reject'));token.classList.remove('selected');token.setAttribute('aria-pressed','false');state.selected=null;
